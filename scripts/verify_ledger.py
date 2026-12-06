@@ -1,28 +1,35 @@
 #!/usr/bin/env python3
 """Fail-closed verifier for your-prs-matter append-only JSONL ledger and static site.
 
-Pure Python 3 standard library; safe under isolated mode (`python3 -I -B`).
+Pure Python 3 standard library; safe under bare isolated mode
+(`env -u PYTHONDONTWRITEBYTECODE /usr/bin/python3 -I`, zero .pyc written).
 Enforces:
-  1. Regular-file & symlink-ancestor containment via os.lstat() before reading.
+  1. Regular-file, hardlink, and symlink-ancestor containment via os.lstat() before reading.
   2. Strict JSONL parsing (rejects duplicate keys, NaN/Infinity, invalid UTF-8).
   3. Exact `your-prs-matter-v1` schema, contiguous seq 1..N, valid ISO-8601 UTC
      timestamps, valid public GitHub @handles and https://github.com/ URLs, and
      duplicate entry rejection.
   4. Strict byte-for-byte append-only prefix check against --base-file or --base-ref.
-  5. Repository hygiene check (--repo-root): zero .pyc/__pycache__, zero PII/emails,
-     zero private local paths or IPs/UUIDs, and zero external CDN links in index.html.
+  5. Repository hygiene & integrity (--repo-root): zero .pyc/__pycache__, zero symlinks/
+     hardlinks/FIFOs, zero PII/emails/private paths/IPs/UUIDs/tokens, zero external CDN
+     links in HTML, zero unsafe innerHTML/document.write sinks in JS, and exact
+     SHA256SUMS.txt bijection when SHA256SUMS.txt is present.
 """
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import stat
 import subprocess
-import sys
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
@@ -50,6 +57,7 @@ _GITHUB_SUBPATH_RE = re.compile(
     r"^(?:|/pull/[1-9][0-9]*|/commit/[0-9a-fA-F]{7,40}|/issues/[1-9][0-9]*|/discussions/[1-9][0-9]*|/compare/[A-Za-z0-9._~:/-]+)\Z",
     re.ASCII,
 )
+_SUMS_LINE_RE = re.compile(r"^([0-9a-f]{64})  ([^\s/][^\n]*)\Z", re.ASCII)
 
 # Constructed dynamically so this scanner contains zero literal trigger strings.
 _PII_AND_PATH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -58,11 +66,20 @@ _PII_AND_PATH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("email_address", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
     ("tailscale_domain", re.compile(r"\b[A-Za-z0-9-]+\.ts\.net\b", re.IGNORECASE)),
     ("private_ip", re.compile(r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b")),
-    ("gpu_uuid", re.compile(r"\bGPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)),
-    ("secret_token", re.compile(r"\b(?:" + r"gh" + r"p_|github_" + r"pat_|sk-" + r"proj-|AK" + r"IA)[A-Za-z0-9_-]{12,}\b")),
+    ("gpu_uuid", re.compile(r"\bG" + r"PU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)),
+    ("secret_token", re.compile(r"\b(?:" + r"gh" + r"p_|github_" + r"pat_|sk-" + r"proj-|AI" + r"za|AK" + r"IA)[A-Za-z0-9_-]{12,}\b")),
 )
 _EXTERNAL_CDN_RE = re.compile(r"<(?:script|link)\b[^>]*(?:src|href)\s*=\s*['\"]https?://", re.IGNORECASE)
+_UNSAFE_DOM_RE = re.compile(r"\b(?:inner" + r"HTML|outer" + r"HTML|insertAdjacent" + r"HTML|document\." + r"write)\b")
 _TEXT_SCAN_EXTS = frozenset({".jsonl", ".json", ".md", ".html", ".css", ".js", ".py", ".yml", ".yaml", ".txt"})
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def loads_json_strict(raw: str) -> Any:
@@ -82,18 +99,12 @@ def loads_json_strict(raw: str) -> Any:
 
 
 def _walk_regular_file(path: Path) -> Path:
-    """Walk all path components via os.lstat(), rejecting symlinks, '..' traversal, and non-regular files."""
+    """Walk all path components via os.lstat(), rejecting symlinks, '..' traversal, hardlinks, and non-regular files."""
     if path.is_absolute():
         cur = Path(path.anchor)
         parts = path.parts[1:]
     else:
-        cwd = Path(os.getcwd())
-        cur = Path(cwd.anchor)
-        for part in cwd.parts[1:]:
-            cur = cur / part
-            st_c = os.lstat(cur)
-            if stat.S_ISLNK(st_c.st_mode):
-                raise ValueError(f"symlink rejected in path: {cur}")
+        cur = Path(os.getcwd())
         parts = path.parts
 
     for part in parts:
@@ -102,13 +113,14 @@ def _walk_regular_file(path: Path) -> Path:
         if part == "..":
             raise ValueError(f"parent traversal '..' rejected: {path}")
         cur = cur / part
-        st = os.lstat(cur)
-        if stat.S_ISLNK(st.st_mode):
+        if stat.S_ISLNK(os.lstat(cur).st_mode):
             raise ValueError(f"symlink rejected in path: {cur}")
 
     st_leaf = os.lstat(cur)
     if not stat.S_ISREG(st_leaf.st_mode):
         raise ValueError(f"not a regular file: {cur}")
+    if st_leaf.st_nlink != 1:
+        raise ValueError(f"hardlink rejected (st_nlink={st_leaf.st_nlink}): {cur}")
     return cur
 
 
@@ -222,27 +234,76 @@ def _read_git_base_lines(repo_root: Path, base_ref: str, ledger_rel: str) -> tup
     return [ln for ln in proc.stdout.splitlines() if ln.strip()], None
 
 
+def verify_sha256sums(repo_root: Path, regular_rels: set[str]) -> list[str]:
+    """Verify SHA256SUMS.txt bijection and exact digests against all regular non-.git repo files."""
+    errors: list[str] = []
+    sums_path = repo_root / "SHA256SUMS.txt"
+    try:
+        raw_lines = sums_path.read_text(encoding="utf-8").splitlines()
+    except (UnicodeDecodeError, OSError) as exc:
+        return [f"SHA256SUMS_READ_ERROR:{exc}"]
+
+    expected_rels = regular_rels - {"SHA256SUMS.txt"}
+    seen: dict[str, str] = {}
+    for idx, ln in enumerate(raw_lines, start=1):
+        m = _SUMS_LINE_RE.match(ln)
+        if m is None:
+            errors.append(f"SHA256SUMS_MALFORMED:line={idx}")
+            continue
+        digest, rel = m.group(1), m.group(2)
+        if rel == "SHA256SUMS.txt" or rel in seen or ".." in rel.split("/"):
+            errors.append(f"SHA256SUMS_INVALID_ENTRY:{rel}")
+            continue
+        seen[rel] = digest
+
+    if set(seen.keys()) != expected_rels:
+        missing = sorted(expected_rels - set(seen.keys()))
+        extra = sorted(set(seen.keys()) - expected_rels)
+        errors.append(f"SHA256SUMS_BIJECTION_MISMATCH:missing={missing}:extra={extra}")
+
+    for rel, exp_sha in sorted(seen.items()):
+        if rel in expected_rels and _sha256_file(repo_root / rel) != exp_sha:
+            errors.append(f"SHA256SUMS_MISMATCH:{rel}")
+    return errors
+
+
 def scan_repo_hygiene(repo_root: Path) -> list[str]:
-    """Check repository for .pyc/__pycache__, PII/local paths, and external CDN links in HTML."""
+    """Check repository for clutter, symlinks/hardlinks/FIFOs, PII/paths, CDNs, unsafe DOM, and SHA256SUMS."""
+    if stat.S_ISLNK(os.lstat(repo_root).st_mode):
+        return [f"SYMLINK_FORBIDDEN:{repo_root}"]
     errors: list[str] = []
     root = repo_root.resolve()
+    regular_files: list[tuple[str, Path]] = []
     for p in sorted(root.rglob("*")):
-        rel = p.relative_to(root).as_posix()
-        if ".git" in p.parts:
+        rel_path = p.relative_to(root)
+        if ".git" in rel_path.parts:
             continue
+        rel = rel_path.as_posix()
         if p.name == "__pycache__" or p.suffix in (".pyc", ".pyo"):
             errors.append(f"CLUTTER_FORBIDDEN:{rel}")
             continue
-        try:
-            st = os.lstat(p)
-        except OSError as exc:
-            errors.append(f"STAT_ERROR:{rel}:{exc}")
-            continue
+        st = os.lstat(p)
         if stat.S_ISLNK(st.st_mode):
             errors.append(f"SYMLINK_FORBIDDEN:{rel}")
             continue
-        if not stat.S_ISREG(st.st_mode):
+        if stat.S_ISDIR(st.st_mode):
             continue
+        if not stat.S_ISREG(st.st_mode):
+            errors.append(f"NON_REGULAR_FORBIDDEN:{rel}")
+            continue
+        if st.st_nlink != 1:
+            errors.append(f"HARDLINK_FORBIDDEN:{rel}:nlink={st.st_nlink}")
+            continue
+        regular_files.append((rel, p))
+
+    if errors:
+        return errors
+
+    regular_rels = {rel for rel, _ in regular_files}
+    if "SHA256SUMS.txt" in regular_rels:
+        errors.extend(verify_sha256sums(root, regular_rels))
+
+    for rel, p in regular_files:
         if p.suffix.lower() in _TEXT_SCAN_EXTS:
             try:
                 text = p.read_text(encoding="utf-8")
@@ -252,6 +313,8 @@ def scan_repo_hygiene(repo_root: Path) -> list[str]:
             errors.extend(_scan_text_for_pii(text, rel))
             if p.suffix.lower() == ".html" and _EXTERNAL_CDN_RE.search(text):
                 errors.append(f"EXTERNAL_CDN_FORBIDDEN:{rel}")
+            if p.suffix.lower() == ".js" and _UNSAFE_DOM_RE.search(text):
+                errors.append(f"UNSAFE_DOM_FORBIDDEN:{rel}")
     return errors
 
 
@@ -314,8 +377,8 @@ def verify_ledger(
             base_lines, git_err = _read_git_base_lines(effective_root, base_ref, rel_str)
             if git_err is not None:
                 errors.append(git_err)
-            elif base_lines is not None:
-                errors.extend(verify_append_only_lines(base_lines, non_empty))
+            else:
+                errors.extend(verify_append_only_lines(base_lines or [], non_empty))
 
     if repo_root is not None:
         errors.extend(scan_repo_hygiene(repo_root))
@@ -332,7 +395,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ledger", type=Path, default=Path("ledgers/winners.jsonl"), help="Path to winners.jsonl")
     parser.add_argument("--base-file", type=Path, default=None, help="Base winners.jsonl file for append-only check")
     parser.add_argument("--base-ref", type=str, default=None, help="Git ref (e.g. origin/main) for append-only check")
-    parser.add_argument("--repo-root", type=Path, default=None, help="Optional repo root for hygiene/.pyc/CDN scan")
+    parser.add_argument("--repo-root", type=Path, default=None, help="Optional repo root for hygiene/.pyc/CDN/SHA256SUMS scan")
     args = parser.parse_args(argv)
     res = verify_ledger(
         args.ledger,

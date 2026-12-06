@@ -1,8 +1,18 @@
 # Your PRs Matter
 
+**[Human (Browser Wall)](#local-preview) · [Centaur (CLI & Audit Workflow)](#nominate-or-challenge-an-entry) · [Agent (JSONL & Verifier Contract)](#three-endpoint-contract)**
+
 Your PRs matter — no matter where you wrote them, people who care about real engineering are looking.
 
 This is a static, append-only public ledger and GitHub Pages wall recognizing individual human contributors whose pull requests or public commits caught real bugs, race conditions, security gaps, or design flaws anywhere on GitHub — including work that stayed open, got closed, or was synthesized into another commit.
+
+## Three-Endpoint Contract
+
+| Endpoint | Entry Point | Contract & Guarantees |
+|---|---|---|
+| **Human** | `index.html` (`app.js`, `styles.css`) | Zero-CDN, zero-tracker static wall built with pure `textContent` and `createElement` (`0` `innerHTML`), live repository filter pills, search, and per-card **Verify Source** and **Challenge Entry** links. |
+| **Centaur** | `/usr/bin/python3 -I scripts/verify_ledger.py` & `tests/test_verify_ledger.py` | Pure-stdlib fail-closed ledger, append-only prefix, repository hygiene, DOM-safety, and `SHA256SUMS.txt` bijection verification under bare isolated Python (`0` `.pyc` written). |
+| **Agent** | `ledgers/winners.jsonl` & verifier JSON stdout | Strict `your-prs-matter-v1` append-only JSONL contract and deterministic JSON verification output (`ok`, `count`, `errors`) with exit code `0` on pass and `2` on failure. |
 
 ## Rules
 
@@ -16,11 +26,11 @@ Every entry in `ledgers/winners.jsonl` is held to four plain checks:
 ## Nominate or Challenge an Entry
 
 - **Via GitHub Issue:** Use the **Nominate a Quiet Winner PR** button on the wall, or click **Challenge Entry** on any card to dispute a technical claim or broken link.
-- **Via Pull Request:** Append one compact JSON object to the end of `ledgers/winners.jsonl` with the next sequential `seq` number and run the local verifier before opening a PR:
+- **Via Pull Request:** Append one compact JSON object to the end of `ledgers/winners.jsonl` with the next sequential `seq` number, refresh `SHA256SUMS.txt`, and run the local verifier before opening a PR:
 
 ```bash
-python3 -I -B scripts/verify_ledger.py --ledger ledgers/winners.jsonl --repo-root .
-python3 -I -B -m unittest discover -s tests -v
+env -u PYTHONDONTWRITEBYTECODE /usr/bin/python3 -I scripts/verify_ledger.py --ledger ledgers/winners.jsonl --repo-root .
+env -u PYTHONDONTWRITEBYTECODE /usr/bin/python3 -I tests/test_verify_ledger.py -v
 node --check app.js
 ```
 
