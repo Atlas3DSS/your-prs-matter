@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="An open, append-only public wall highlighting individual humans whose GitHub pull requests caught real bugs and engineering insights.">
+  <meta name="referrer" content="no-referrer">
+  <title>Your PRs Matter</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="prism-bar" aria-hidden="true"></div>
+  <header class="site-header">
+    <div class="wrap">
+      <div class="eyebrow">Append-Only Public Engineering Wall</div>
+      <h1>Your PRs matter</h1>
+      <p class="lead">
+        No matter where you wrote them — merged, open, closed, or quietly folded into another commit — people who care about real engineering are looking.
+      </p>
+      <div class="header-actions">
+        <a id="nominate-btn" class="btn btn-primary" href="https://github.com/Atlas3DSS/your-prs-matter/issues/new" target="_blank" rel="noopener noreferrer">
+          Nominate a Quiet Winner PR
+        </a>
+        <a class="btn btn-secondary" href="ledgers/winners.jsonl">
+          Inspect Raw Ledger (JSONL)
+        </a>
+      </div>
+      <p class="privacy-note">
+        Zero trackers. Zero external CDNs. Zero personal data. Every card links directly to its public GitHub source and a public challenge form so nothing here is taken on blind faith.
+      </p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="controls" aria-label="Search and filter entries">
+      <div class="search-row">
+        <label class="sr-only" for="search-input">Search by handle, repository, or bug mechanism</label>
+        <input id="search-input" type="search" placeholder="Search @handle, repo, bug, or mechanism..." autocomplete="off" spellcheck="false">
+        <div id="count-status" class="count-status" role="status" aria-live="polite">Loading ledger...</div>
+      </div>
+      <div id="repo-filters" class="filter-pills" role="group" aria-label="Filter by repository"></div>
+    </section>
+
+    <section id="wall" class="wall" aria-label="Verified quiet contributor entries"></section>
+    <p id="empty-state" class="empty-state" hidden>No entries match your current filter.</p>
+    <p id="error-state" class="error-state" hidden role="alert"></p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span>MIT License · Append-only JSONL verified in CI</span>
+      <span>Every entry requires a public GitHub URL and a concrete technical diff.</span>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

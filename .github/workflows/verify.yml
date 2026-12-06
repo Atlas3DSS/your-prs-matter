@@ -1,0 +1,50 @@
+name: Verify Append-Only Ledger
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Verify append-only ledger and repository hygiene (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -I -B scripts/verify_ledger.py \
+            --ledger ledgers/winners.jsonl \
+            --base-ref "origin/${{ github.base_ref }}" \
+            --repo-root .
+
+      - name: Verify ledger and repository hygiene (push)
+        if: github.event_name != 'pull_request'
+        run: |
+          python3 -I -B scripts/verify_ledger.py \
+            --ledger ledgers/winners.jsonl \
+            --repo-root .
+
+      - name: Run unit tests (isolated mode)
+        run: python3 -I -B -m unittest discover -s tests -v
+
+      - name: Syntax-check wall JavaScript
+        run: node --check app.js
