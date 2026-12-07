@@ -73,7 +73,7 @@ class TestVerifyLedger(unittest.TestCase):
         ledger = REPO_ROOT / "ledgers" / "winners.jsonl"
         res = vl.verify_ledger(ledger, repo_root=REPO_ROOT)
         self.assertTrue(res["ok"], res["errors"])
-        self.assertGreaterEqual(res["count"], 25)
+        self.assertGreaterEqual(res["count"], 33)
 
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
