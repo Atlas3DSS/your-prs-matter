@@ -1,0 +1,2 @@
+# No third-party runtime dependencies are required.
+# This repository uses the Python >= 3.10 standard library only.

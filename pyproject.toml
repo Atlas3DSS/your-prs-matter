@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68.0,<76.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "your-prs-matter"
+version = "1.0.0"
+description = "Append-only public ledger, static wall, and fail-closed stdlib verifier for open-source engineering contributions."
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.10"
+dependencies = []
+
+[project.urls]
+Homepage = "https://atlas3dss.github.io/your-prs-matter/"
+Repository = "https://github.com/Atlas3DSS/your-prs-matter"
+
+[tool.setuptools]
+py-modules = []
